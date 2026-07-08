@@ -1,0 +1,138 @@
+// ============================================================
+// AUTHENTICATION LOGIC (index.html)
+// ============================================================
+
+const loginForm = document.getElementById("login-form");
+const signupForm = document.getElementById("signup-form");
+const authTabs = document.getElementById("auth-tabs");
+const roleToggle = document.getElementById("role-toggle");
+const teacherCodeField = document.getElementById("teacher-code-field");
+
+let selectedRole = "student";
+
+// ---- Tab switching (Login / Sign up) ----
+authTabs.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-tab]");
+  if (!btn) return;
+  [...authTabs.children].forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+
+  if (btn.dataset.tab === "login") {
+    loginForm.classList.remove("hidden");
+    signupForm.classList.add("hidden");
+  } else {
+    signupForm.classList.remove("hidden");
+    loginForm.classList.add("hidden");
+  }
+});
+
+// ---- Role toggle (Student / Teacher) on signup ----
+roleToggle.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-role]");
+  if (!btn) return;
+  [...roleToggle.children].forEach((b) => b.classList.remove("active"));
+  btn.classList.add("active");
+  selectedRole = btn.dataset.role;
+  teacherCodeField.classList.toggle("hidden", selectedRole !== "teacher");
+});
+
+function setError(el, message) {
+  el.textContent = message;
+  el.classList.toggle("show", Boolean(message));
+}
+
+// ---- If already logged in, skip straight to the right dashboard ----
+auth.onAuthStateChanged(async (user) => {
+  if (!user) return;
+  try {
+    const profile = await getUserProfile(user.uid);
+    if (profile?.role === "teacher") goTo("teacher.html");
+    else if (profile?.role === "student") goTo("student.html");
+  } catch (err) {
+    // Profile lookup failed (e.g. offline) — stay on login page
+    console.warn("Profile lookup failed:", err);
+  }
+});
+
+// ---- Login ----
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById("login-error");
+  setError(errorEl, "");
+
+  const email = document.getElementById("login-email").value.trim();
+  const password = document.getElementById("login-password").value;
+  const submitBtn = document.getElementById("login-submit");
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Logging in…";
+
+  try {
+    const cred = await auth.signInWithEmailAndPassword(email, password);
+    const profile = await getUserProfile(cred.user.uid);
+    if (!profile) {
+      setError(errorEl, "No profile found for this account. Please contact your administrator.");
+      await auth.signOut();
+      return;
+    }
+    goTo(profile.role === "teacher" ? "teacher.html" : "student.html");
+  } catch (err) {
+    setError(errorEl, friendlyAuthError(err));
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Log in";
+  }
+});
+
+// ---- Signup ----
+signupForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById("signup-error");
+  setError(errorEl, "");
+
+  const name = document.getElementById("signup-name").value.trim();
+  const email = document.getElementById("signup-email").value.trim();
+  const password = document.getElementById("signup-password").value;
+  const teacherCode = document.getElementById("signup-teacher-code").value.trim();
+  const submitBtn = document.getElementById("signup-submit");
+
+  if (selectedRole === "teacher" && teacherCode !== TEACHER_ACCESS_CODE) {
+    setError(errorEl, "That teacher access code isn't correct.");
+    return;
+  }
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Creating account…";
+
+  try {
+    const cred = await auth.createUserWithEmailAndPassword(email, password);
+    await cred.user.updateProfile({ displayName: name });
+
+    await db.collection("users").doc(cred.user.uid).set({
+      name,
+      email,
+      role: selectedRole,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    goTo(selectedRole === "teacher" ? "teacher.html" : "student.html");
+  } catch (err) {
+    setError(errorEl, friendlyAuthError(err));
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Create account";
+  }
+});
+
+function friendlyAuthError(err) {
+  const map = {
+    "auth/email-already-in-use": "An account with that email already exists — try logging in instead.",
+    "auth/invalid-email": "That email address doesn't look right.",
+    "auth/weak-password": "Please choose a password with at least 6 characters.",
+    "auth/user-not-found": "No account found with that email.",
+    "auth/wrong-password": "Incorrect password. Please try again.",
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/too-many-requests": "Too many attempts. Please wait a moment and try again."
+  };
+  return map[err.code] || err.message || "Something went wrong. Please try again.";
+}

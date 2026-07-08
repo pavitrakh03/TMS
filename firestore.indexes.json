@@ -1,0 +1,441 @@
+// ============================================================
+// STUDENT DASHBOARD LOGIC (student.html)
+// ============================================================
+
+let currentUser = null;
+let allTasks = [];
+let mySubmissions = {}; // { taskId: {status, remark} }
+let myQueries = [];
+let currentView = "tasks";
+let hasLoadedOnce = { tasks: false, announcements: false };
+
+const LAST_SEEN_KEY = (uid) => `lastSeen:${uid}`;
+
+requireAuth(async (user) => {
+  const profile = await getUserProfile(user.uid);
+  if (!profile || profile.role !== "student") {
+    showToast("This account isn't registered as a student.", "error");
+    await auth.signOut();
+    goTo("index.html");
+    return;
+  }
+  currentUser = profile;
+  document.getElementById("user-name").textContent = profile.name || profile.email;
+  document.getElementById("user-avatar").textContent = initials(profile.name || profile.email);
+
+  listenToTasks();
+  listenToAnnouncements();
+  listenToMySubmissions();
+  listenToMyQueries();
+});
+
+document.getElementById("logout-btn").addEventListener("click", async () => {
+  await auth.signOut();
+  sessionStorage.clear();
+  goTo("index.html");
+});
+
+// ---------------- Sidebar nav ----------------
+document.querySelectorAll(".nav-item[data-view]").forEach((btn) => {
+  btn.addEventListener("click", () => switchView(btn.dataset.view));
+});
+
+function switchView(view) {
+  currentView = view;
+  document.querySelectorAll(".nav-item[data-view]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.view === view)
+  );
+  ["tasks", "announcements", "queries"].forEach((v) =>
+    document.getElementById(`view-${v}`).classList.toggle("hidden", v !== view)
+  );
+
+  const titles = {
+    tasks: ["My Tasks", "Everything assigned to your class, in one place."],
+    announcements: ["Announcements", "Updates from your teacher."],
+    queries: ["My Questions", "Questions you've asked and your teacher's replies."]
+  };
+  document.getElementById("page-title").textContent = titles[view][0];
+  document.getElementById("page-subtitle").textContent = titles[view][1];
+
+  closeSidebarMobile();
+  markSeen();
+}
+
+const sidebar = document.getElementById("sidebar");
+const overlay = document.getElementById("sidebar-overlay");
+document.getElementById("menu-toggle").addEventListener("click", () => {
+  sidebar.classList.add("open");
+  overlay.classList.add("show");
+});
+overlay.addEventListener("click", closeSidebarMobile);
+function closeSidebarMobile() {
+  sidebar.classList.remove("open");
+  overlay.classList.remove("show");
+}
+
+document.getElementById("bell").addEventListener("click", () => {
+  markSeen();
+});
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+// We compare each task/announcement's createdAt to the last time this
+// student "saw" the dashboard (persisted in localStorage). Anything newer
+// bumps the bell badge and fires a toast the moment it arrives.
+
+function getLastSeen() {
+  const raw = localStorage.getItem(LAST_SEEN_KEY(currentUser.uid));
+  return raw ? Number(raw) : Date.now();
+}
+
+function markSeen() {
+  localStorage.setItem(LAST_SEEN_KEY(currentUser.uid), String(Date.now()));
+  refreshBellBadge();
+}
+
+function refreshBellBadge() {
+  const lastSeen = getLastSeen();
+  const newTasks = allTasks.filter((t) => tsToMillis(t.createdAt) > lastSeen).length;
+  const newAnnouncements = (window.__announcements || []).filter((a) => tsToMillis(a.createdAt) > lastSeen).length;
+  const total = newTasks + newAnnouncements;
+
+  const badge = document.getElementById("bell-badge");
+  if (total > 0) {
+    badge.textContent = total;
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+}
+
+function tsToMillis(ts) {
+  if (!ts) return 0;
+  return ts.toMillis ? ts.toMillis() : new Date(ts).getTime();
+}
+
+function notifyNew(kind, item) {
+  showToast(`New ${kind}: ${item}`, "info");
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification(`New ${kind}`, { body: item });
+  }
+}
+
+if ("Notification" in window && Notification.permission === "default") {
+  // Ask politely, doesn't block anything if denied
+  setTimeout(() => Notification.requestPermission(), 1500);
+}
+
+// ============================================================
+// TASKS
+// ============================================================
+
+function listenToTasks() {
+  db.collection("tasks").orderBy("deadline", "asc").onSnapshot((snap) => {
+    const incoming = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+    if (hasLoadedOnce.tasks) {
+      const lastSeen = getLastSeen();
+      snap.docChanges().forEach((change) => {
+        if (change.type === "added") {
+          const data = change.doc.data();
+          if (tsToMillis(data.createdAt) > lastSeen - 3000) {
+            notifyNew("task", data.title);
+          }
+        }
+      });
+    }
+
+    allTasks = incoming;
+    hasLoadedOnce.tasks = true;
+    renderTasks();
+    refreshBellBadge();
+  });
+}
+
+function listenToMySubmissions() {
+  db.collection("submissions").where("studentId", "==", currentUser.uid).onSnapshot((snap) => {
+    mySubmissions = {};
+    snap.docs.forEach((d) => {
+      mySubmissions[d.data().taskId] = d.data();
+    });
+    renderTasks();
+  });
+}
+
+function renderTasks() {
+  const listEl = document.getElementById("task-list");
+  const statsEl = document.getElementById("task-stats");
+
+  const total = allTasks.length;
+  const completed = allTasks.filter((t) => mySubmissions[t.id]?.status === "completed").length;
+  const pending = total - completed;
+  const overdue = allTasks.filter(
+    (t) => isOverdue(t.deadline) && mySubmissions[t.id]?.status !== "completed"
+  ).length;
+
+  statsEl.innerHTML = `
+    <div class="stat-card stat-card--slate"><div class="stat-card__label">Assigned</div><div class="stat-card__value">${total}</div></div>
+    <div class="stat-card stat-card--sage"><div class="stat-card__label">Completed</div><div class="stat-card__value">${completed}</div></div>
+    <div class="stat-card stat-card--gold"><div class="stat-card__label">Remaining</div><div class="stat-card__value">${pending}</div></div>
+    <div class="stat-card stat-card--clay"><div class="stat-card__label">Overdue</div><div class="stat-card__value">${overdue}</div></div>
+  `;
+
+  if (!allTasks.length) {
+    listEl.innerHTML = emptyState("📋", "No tasks yet", "Your teacher hasn't assigned anything yet — check back soon.");
+    return;
+  }
+
+  listEl.innerHTML = allTasks.map((task) => taskRowHTML(task)).join("");
+}
+
+function taskRowHTML(task) {
+  const sub = mySubmissions[task.id];
+  const status = sub?.status || "not_completed";
+  const overdue = isOverdue(task.deadline) && status !== "completed";
+  const rowClass = status === "completed" ? "ledger-row--done" : overdue ? "ledger-row--overdue" : "ledger-row--pending";
+
+  return `
+  <div class="ledger-row ${rowClass}" style="grid-template-columns:1fr auto;">
+    <div class="ledger-row__body">
+      <h3>${escapeHTML(task.title)}</h3>
+      <p>${escapeHTML(task.description || "No description provided.")}</p>
+      <div class="ledger-row__meta">
+        <span class="tag ${overdue ? "tag--clay" : "tag--gold"}">⏰ Due ${formatDate(task.deadline)}</span>
+        <span class="tag ${status === "completed" ? "tag--sage" : "tag--clay"}">${status === "completed" ? "✓ Completed" : "Not completed"}</span>
+      </div>
+      ${sub?.remark ? `<div class="roster__remark" style="margin-left:0;margin-top:8px;">Your remark: "${escapeHTML(sub.remark)}"</div>` : ""}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+        <div class="status-toggle">
+          <button class="${status === "completed" ? "is-selected done" : ""}" data-mark="${task.id}" data-status="completed">✓ Completed</button>
+          <button class="${status !== "completed" ? "is-selected pending" : ""}" data-mark="${task.id}" data-status="not_completed">Not completed</button>
+        </div>
+        <button class="btn btn-outline btn-sm" data-remark="${task.id}">📝 Remark</button>
+        <button class="btn btn-outline btn-sm" data-ask="${task.id}" data-ask-title="${escapeHTML(task.title)}">💬 Ask a question</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function emptyState(icon, title, sub) {
+  return `<div class="empty-state">
+    <div class="empty-state__icon">${icon}</div>
+    <h3>${title}</h3>
+    <p>${sub}</p>
+  </div>`;
+}
+
+document.getElementById("task-list").addEventListener("click", (e) => {
+  const markBtn = e.target.closest("[data-mark]");
+  if (markBtn) return setStatus(markBtn.dataset.mark, markBtn.dataset.status);
+
+  const remarkBtn = e.target.closest("[data-remark]");
+  if (remarkBtn) return openRemarkModal(remarkBtn.dataset.remark);
+
+  const askBtn = e.target.closest("[data-ask]");
+  if (askBtn) return openAskModal(askBtn.dataset.ask, askBtn.dataset.askTitle);
+});
+
+async function setStatus(taskId, status) {
+  const docId = `${taskId}_${currentUser.uid}`;
+  try {
+    await db.collection("submissions").doc(docId).set(
+      {
+        taskId,
+        studentId: currentUser.uid,
+        studentName: currentUser.name,
+        status,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+    showToast(status === "completed" ? "Marked as completed." : "Marked as not completed.", "success");
+  } catch (err) {
+    console.error(err);
+    showToast("Couldn't update task status.", "error");
+  }
+}
+
+// ---- Remark modal ----
+const remarkModal = document.getElementById("remark-modal");
+function openRemarkModal(taskId) {
+  document.getElementById("remark-task-id").value = taskId;
+  document.getElementById("remark-text").value = mySubmissions[taskId]?.remark || "";
+  remarkModal.classList.remove("hidden");
+}
+function closeRemarkModal() {
+  remarkModal.classList.add("hidden");
+  document.getElementById("remark-form").reset();
+}
+document.getElementById("remark-cancel").addEventListener("click", closeRemarkModal);
+remarkModal.addEventListener("click", (e) => { if (e.target === remarkModal) closeRemarkModal(); });
+
+document.getElementById("remark-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const taskId = document.getElementById("remark-task-id").value;
+  const remark = document.getElementById("remark-text").value.trim();
+  const docId = `${taskId}_${currentUser.uid}`;
+  try {
+    await db.collection("submissions").doc(docId).set(
+      {
+        taskId,
+        studentId: currentUser.uid,
+        studentName: currentUser.name,
+        status: mySubmissions[taskId]?.status || "not_completed",
+        remark,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+    showToast("Remark saved.", "success");
+    closeRemarkModal();
+  } catch (err) {
+    console.error(err);
+    showToast("Couldn't save remark.", "error");
+  }
+});
+
+// ---- Ask question modal ----
+const askModal = document.getElementById("ask-modal");
+function openAskModal(taskId, title) {
+  document.getElementById("ask-task-id").value = taskId || "";
+  document.getElementById("ask-modal-title").textContent = title ? `Ask about “${title}”` : "Ask a question";
+  askModal.classList.remove("hidden");
+}
+function closeAskModal() {
+  askModal.classList.add("hidden");
+  document.getElementById("ask-form").reset();
+}
+document.getElementById("ask-cancel").addEventListener("click", closeAskModal);
+askModal.addEventListener("click", (e) => { if (e.target === askModal) closeAskModal(); });
+
+document.getElementById("ask-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const taskId = document.getElementById("ask-task-id").value;
+  const question = document.getElementById("ask-question").value.trim();
+  const task = allTasks.find((t) => t.id === taskId);
+
+  try {
+    await db.collection("queries").add({
+      taskId: taskId || null,
+      taskTitle: task ? task.title : "General",
+      studentId: currentUser.uid,
+      studentName: currentUser.name,
+      question,
+      reply: null,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    showToast("Question sent to your teacher.", "success");
+    closeAskModal();
+  } catch (err) {
+    console.error(err);
+    showToast("Couldn't send your question.", "error");
+  }
+});
+
+// General "ask a question" from the Queries tab, not tied to a task
+document.getElementById("view-queries").insertAdjacentHTML(
+  "beforeend",
+  `<div style="margin-top:14px;"><button class="btn btn-outline btn-sm" id="ask-general-btn">+ Ask a new question</button></div>`
+);
+document.getElementById("ask-general-btn").addEventListener("click", () => openAskModal(null, null));
+
+// ============================================================
+// ANNOUNCEMENTS
+// ============================================================
+
+function listenToAnnouncements() {
+  db.collection("announcements").orderBy("createdAt", "desc").onSnapshot((snap) => {
+    const incoming = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+    if (hasLoadedOnce.announcements) {
+      const lastSeen = getLastSeen();
+      snap.docChanges().forEach((change) => {
+        if (change.type === "added") {
+          const data = change.doc.data();
+          if (tsToMillis(data.createdAt) > lastSeen - 3000) {
+            notifyNew("announcement", data.title);
+          }
+        }
+      });
+    }
+
+    window.__announcements = incoming;
+    hasLoadedOnce.announcements = true;
+    renderAnnouncements(incoming);
+    refreshBellBadge();
+  });
+}
+
+function renderAnnouncements(list) {
+  const el = document.getElementById("announcement-list");
+  if (!list.length) {
+    el.innerHTML = emptyState("📣", "No announcements yet", "Updates from your teacher will appear here.");
+    return;
+  }
+  el.innerHTML = list
+    .map(
+      (a) => `
+    <div class="ledger-row" style="grid-template-columns:1fr;">
+      <div class="ledger-row__body">
+        <h3>${escapeHTML(a.title)}</h3>
+        <p>${escapeHTML(a.body)}</p>
+        <div class="ledger-row__meta">
+          <span class="tag tag--slate">🗓 ${formatDate(a.createdAt)}</span>
+          <span class="tag tag--gold">${escapeHTML(a.createdByName || "Teacher")}</span>
+        </div>
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+// ============================================================
+// MY QUERIES
+// ============================================================
+
+function listenToMyQueries() {
+  db.collection("queries")
+    .where("studentId", "==", currentUser.uid)
+    .orderBy("createdAt", "desc")
+    .onSnapshot(
+      (snap) => {
+        myQueries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderMyQueries();
+      },
+      (err) => console.error(err)
+    );
+}
+
+function renderMyQueries() {
+  const el = document.getElementById("query-list");
+  if (!myQueries.length) {
+    el.innerHTML = emptyState("💬", "No questions yet", "Ask your teacher about any task, right from that task's card.");
+    return;
+  }
+  el.innerHTML = myQueries
+    .map(
+      (q) => `
+    <div class="query-card">
+      <div class="query-card__q">
+        <span class="avatar">${initials(currentUser.name)}</span>
+        <div class="query-card__bubble">
+          <div class="meta">You · on <strong>${escapeHTML(q.taskTitle || "General")}</strong> · ${formatDate(q.createdAt)}</div>
+          <p>${escapeHTML(q.question)}</p>
+        </div>
+      </div>
+      ${
+        q.reply
+          ? `<div class="query-card__reply">
+              <span class="avatar" style="background:var(--slate)">T</span>
+              <div class="query-card__bubble">
+                <div class="meta">Teacher replied · ${formatDate(q.repliedAt)}</div>
+                <p>${escapeHTML(q.reply)}</p>
+              </div>
+            </div>`
+          : `<div style="margin-left:44px;"><span class="tag tag--gold">Waiting for a reply…</span></div>`
+      }
+    </div>`
+    )
+    .join("");
+}

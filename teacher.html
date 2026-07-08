@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Teacher Dashboard — The Ledger</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<div class="app-shell">
+
+  <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar__brand"><span class="brand-mark__dot"></span> The Ledger</div>
+
+    <div class="sidebar__section">Teach</div>
+    <button class="nav-item active" data-view="tasks"><span class="nav-item__icon">📋</span> Tasks</button>
+    <button class="nav-item" data-view="announcements"><span class="nav-item__icon">📣</span> Announcements</button>
+    <button class="nav-item" data-view="queries"><span class="nav-item__icon">💬</span> Student Queries <span id="query-nav-badge"></span></button>
+
+    <div class="sidebar__spacer"></div>
+
+    <div class="sidebar__user">
+      <div class="avatar" id="user-avatar">--</div>
+      <div class="sidebar__user-info">
+        <div class="sidebar__user-name" id="user-name">Loading…</div>
+        <div class="sidebar__user-role">Teacher</div>
+      </div>
+    </div>
+    <button class="btn btn-outline" style="width:100%" id="logout-btn">Log out</button>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <button class="menu-toggle" id="menu-toggle">☰</button>
+        <div class="topbar__title">
+          <h1 id="page-title">Tasks</h1>
+          <p id="page-subtitle">Create, track, and manage your class's work.</p>
+        </div>
+      </div>
+      <div class="topbar__actions">
+        <button class="bell" id="bell" title="Notifications">
+          🔔
+          <span class="bell__badge hidden" id="bell-badge">0</span>
+        </button>
+        <button class="btn btn-gold" id="primary-action">+ New Task</button>
+      </div>
+    </div>
+
+    <!-- ===================== TASKS VIEW ===================== -->
+    <section id="view-tasks">
+      <div class="stat-strip" id="task-stats"></div>
+      <div class="ledger" id="task-list">
+        <div class="spinner"></div>
+      </div>
+    </section>
+
+    <!-- ===================== ANNOUNCEMENTS VIEW ===================== -->
+    <section id="view-announcements" class="hidden">
+      <div class="ledger" id="announcement-list">
+        <div class="spinner"></div>
+      </div>
+    </section>
+
+    <!-- ===================== QUERIES VIEW ===================== -->
+    <section id="view-queries" class="hidden">
+      <div id="query-list">
+        <div class="spinner"></div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ===================== TASK MODAL ===================== -->
+<div class="modal-backdrop hidden" id="task-modal">
+  <div class="modal">
+    <h2 id="task-modal-title">New Task</h2>
+    <form id="task-form">
+      <input type="hidden" id="task-id" />
+      <div class="field">
+        <label for="task-title">Title</label>
+        <input type="text" id="task-title" required placeholder="e.g. Chapter 4 Problem Set" />
+      </div>
+      <div class="field">
+        <label for="task-description">Description</label>
+        <textarea id="task-description" rows="3" placeholder="Instructions for students…"></textarea>
+      </div>
+      <div class="field">
+        <label for="task-deadline">Deadline</label>
+        <input type="datetime-local" id="task-deadline" required />
+      </div>
+      <div class="modal__footer">
+        <button type="button" class="btn btn-outline" id="task-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="task-submit">Save Task</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== ANNOUNCEMENT MODAL ===================== -->
+<div class="modal-backdrop hidden" id="announcement-modal">
+  <div class="modal">
+    <h2>New Announcement</h2>
+    <form id="announcement-form">
+      <div class="field">
+        <label for="announcement-title">Title</label>
+        <input type="text" id="announcement-title" required placeholder="e.g. Class canceled Friday" />
+      </div>
+      <div class="field">
+        <label for="announcement-body">Message</label>
+        <textarea id="announcement-body" rows="4" required placeholder="Write your announcement…"></textarea>
+      </div>
+      <div class="modal__footer">
+        <button type="button" class="btn btn-outline" id="announcement-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Post Announcement</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="js/firebase-config.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/teacher.js"></script>
+</body>
+</html>
